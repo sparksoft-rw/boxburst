@@ -1,0 +1,55 @@
+# Builds Boxburst on a cloud Mac: https://codemagic.io
+# mac_mini_m2 is the machine covered by the free minutes. Don't change it to another type.
+workflows:
+  simulator:
+    name: Boxburst for the simulator
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Build the app
+        script: |
+          xcodebuild -version
+          mkdir -p dist
+          if ! xcodebuild build -project ios/Boxburst.xcodeproj -scheme Boxburst -configuration Release \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO > dist/build-log.txt 2>&1; then
+            echo "===== COPY FROM HERE ====="
+            grep "error:" dist/build-log.txt | sed "s|$PWD/||g" | sort -u | head -80
+            tail -15 dist/build-log.txt
+            echo "===== TO HERE ====="
+            exit 1
+          fi
+          cd build/Build/Products/Release-iphonesimulator
+          zip -qry "$CM_BUILD_DIR/dist/Boxburst-simulator.zip" Boxburst.app
+      - name: Walk through the app
+        ignore_failure: true
+        script: |
+          DEVICES=$(xcrun simctl list devices available)
+          LINE=$(echo "$DEVICES" | grep -E "iPhone 17 \(" | tail -1)
+          [ -n "$LINE" ] || LINE=$(echo "$DEVICES" | grep "iPhone" | tail -1)
+          DEVICE=$(echo "$LINE" | grep -oE "[0-9A-F-]{36}")
+          echo "Using $LINE"
+          xcrun simctl boot "$DEVICE" || true
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl io "$DEVICE" recordVideo --codec h264 --force dist/walkthrough.mp4 &
+          RECORDER=$!
+          RESULT=0
+          xcodebuild test -project ios/Boxburst.xcodeproj -scheme Boxburst -destination "id=$DEVICE" \
+            -derivedDataPath build -resultBundlePath walk.xcresult CODE_SIGNING_ALLOWED=NO \
+            > dist/walkthrough-log.txt 2>&1 || RESULT=$?
+          kill -INT $RECORDER; wait $RECORDER || true
+          grep -E "error:|Test Case|\*\* TEST" dist/walkthrough-log.txt | head -60 || true
+          xcrun xcresulttool export attachments --path walk.xcresult --output-path shots
+          (cd shots && zip -qr ../dist/screenshots.zip .)
+          exit $RESULT
+    artifacts:
+      - dist/*

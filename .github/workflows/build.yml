@@ -1,7 +1,7 @@
 name: Build
 
+# Run by hand from the Actions tab. codemagic.yaml builds every push.
 on:
-  push:
   workflow_dispatch:
 
 permissions:
