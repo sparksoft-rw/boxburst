@@ -9,10 +9,20 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
-    timeout-minutes: 40
+    # Two kinds of Mac, because either can be fully booked.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Pick Xcode 26
+        run: |
+          ls -d /Applications/Xcode*.app
+          XCODE=$(ls -d /Applications/Xcode_26*.app | grep -viE "beta|rc" | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
       - name: Build for the simulator
         run: |
           set -o pipefail
@@ -26,7 +36,7 @@ jobs:
           zip -qry "$GITHUB_WORKSPACE/dist/Boxburst-simulator.zip" Boxburst.app
       - uses: actions/upload-artifact@v4
         with:
-          name: Boxburst-simulator
+          name: Boxburst-simulator-${{ matrix.os }}
           path: dist/Boxburst-simulator.zip
       - name: Walk through the app
         run: |
@@ -45,7 +55,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: walkthrough
+          name: walkthrough-${{ matrix.os }}
           path: |
             shots
             walkthrough.mp4
