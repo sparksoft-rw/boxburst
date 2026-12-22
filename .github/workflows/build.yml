@@ -1,0 +1,51 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build -project ios/Boxburst.xcodeproj -scheme Boxburst -configuration Release \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E "error:|warning:.*swift" build.log | sort -u | head -80; tail -20 build.log; exit 1; }
+          grep -E "warning:" build.log | sort -u | head -40 || true
+          mkdir -p dist
+          cd build/Build/Products/Release-iphonesimulator
+          zip -qry "$GITHUB_WORKSPACE/dist/Boxburst-simulator.zip" Boxburst.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Boxburst-simulator
+          path: dist/Boxburst-simulator.zip
+      - name: Walk through the app
+        run: |
+          set -o pipefail
+          DEVICE=$(xcrun simctl list devices available | grep -oE "iPhone 17 \([0-9A-F-]{36}\)" | head -1 | grep -oE "[0-9A-F-]{36}")
+          echo "device $DEVICE"
+          xcrun simctl boot "$DEVICE" && xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl io "$DEVICE" recordVideo --codec h264 --force walkthrough.mp4 &
+          REC=$!
+          xcodebuild test -project ios/Boxburst.xcodeproj -scheme Boxburst -destination "id=$DEVICE" \
+            -derivedDataPath build -resultBundlePath walk.xcresult CODE_SIGNING_ALLOWED=NO > test.log 2>&1 || FAILED=1
+          kill -INT $REC; wait $REC || true
+          grep -E "error:|Test Case|\*\* TEST" test.log | head -60
+          xcrun xcresulttool export attachments --path walk.xcresult --output-path shots
+          exit ${FAILED:-0}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walkthrough
+          path: |
+            shots
+            walkthrough.mp4
